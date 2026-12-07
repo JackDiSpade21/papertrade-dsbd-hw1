@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package papertrade.ledger.v1;
+
+enum TradeSide {
+  TRADE_SIDE_UNSPECIFIED = 0;
+  TRADE_SIDE_BUY = 1;
+  TRADE_SIDE_SELL = 2;
+}
+
+enum ExecutionStatus {
+  EXECUTION_STATUS_UNSPECIFIED = 0;
+  EXECUTION_STATUS_FILLED = 1;
+  EXECUTION_STATUS_REJECTED = 2;
+}
+
+message ExecuteTradeRequest {
+  string order_id = 1;
+  string user_id = 2;
+  string symbol = 3;
+  TradeSide side = 4;
+  int64 quantity = 5;
+  string unit_price = 6;
+  string price_date = 7;
+}
+
+message ExecuteTradeResponse {
+  ExecutionStatus status = 1;
+  string rejection_code = 2;
+  bool was_duplicate = 3;
+  string resulting_cash = 4;
+  int64 resulting_shares = 5;
+}
+
+service LedgerService {
+  rpc ExecuteTrade (ExecuteTradeRequest) returns (ExecuteTradeResponse);
+}
