@@ -58,6 +58,32 @@ def _validate_bar(bar: DailyBar) -> bool:
 class SimulatorProvider:
     name = "simulator"
 
+    def _bar_for_day(self, sym: str, day: date, base: Decimal) -> DailyBar:
+        day_hash = int.from_bytes(
+            hashlib.sha256(f"{sym}:{day.isoformat()}".encode("utf-8")).digest()[:4],
+            "big",
+        )
+        prev_hash = int.from_bytes(
+            hashlib.sha256(f"{sym}:{(day - timedelta(days=1)).isoformat()}".encode("utf-8")).digest()[:4],
+            "big",
+        )
+        open_offset = Decimal((prev_hash % 2001) - 1000) / Decimal(10000)
+        close_offset = Decimal((day_hash % 2001) - 1000) / Decimal(10000)
+        open_p = to_decimal(max(Decimal("1.0000"), base * (Decimal("1") + open_offset)))
+        close_p = to_decimal(max(Decimal("1.0000"), base * (Decimal("1") + close_offset)))
+        high_p = to_decimal(max(open_p, close_p) + Decimal("0.7500"))
+        low_p = to_decimal(max(Decimal("0.5000"), min(open_p, close_p) - Decimal("0.7500")))
+        volume = 1_000_000 + (day_hash % 5_000_000)
+        return DailyBar(
+            symbol=sym,
+            trading_date=day,
+            open_price=open_p,
+            high_price=high_p,
+            low_price=low_p,
+            close_price=close_p,
+            volume=volume,
+        )
+
     async def fetch_bars(self, symbols: list[str], days: int) -> dict[str, list[DailyBar]]:
         end_day = latest_closed_nyse_date()
         trading_days: list[date] = []
@@ -71,21 +97,8 @@ class SimulatorProvider:
         result: dict[str, list[DailyBar]] = {}
         for sym in symbols:
             seed = int.from_bytes(hashlib.sha256(sym.encode("utf-8")).digest()[:4], "big")
-            price = Decimal(50 + (seed % 250))
-            bars: list[DailyBar] = []
-            for idx, day in enumerate(trading_days):
-                step_seed = ((seed + idx * 31) % 21) - 10
-                delta = (price * Decimal(step_seed)) / Decimal(1000)
-                open_p = to_decimal(price)
-                close_p = to_decimal(max(Decimal("1.0000"), price + delta))
-                bars.append(DailyBar(
-                    symbol=sym, trading_date=day, open_price=open_p,
-                    high_price=to_decimal(max(open_p, close_p) + Decimal("0.7500")),
-                    low_price=to_decimal(max(Decimal("0.5000"), min(open_p, close_p) - Decimal("0.7500"))),
-                    close_price=close_p, volume=1_000_000 + ((seed + idx * 7919) % 5_000_000),
-                ))
-                price = close_p
-            result[sym] = bars
+            base = Decimal(50 + (seed % 250))
+            result[sym] = [self._bar_for_day(sym, day, base) for day in trading_days]
         return result
 
 

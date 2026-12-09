@@ -14,6 +14,7 @@ from .config import BACKFILL_DAYS, SERVICE_NAME, STALE_MAX_MISSED_WEEKDAYS
 
 logger = logging.getLogger(SERVICE_NAME)
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9.\-]{1,16}$")
+_sync_lock = asyncio.Lock()
 
 
 class InvalidSymbolError(Exception):
@@ -68,8 +69,7 @@ async def add_watchlist_symbol(pool: AsyncConnectionPool, user_id: UUID, raw_sym
             fetched = await providers.fetch_with_retry(provider, [symbol], BACKFILL_DAYS)
             bars = fetched.get(symbol, [])
             if bars:
-                await repository.upsert_daily_bars(pool, bars)
-                await repository.mark_sync_ok(pool, symbol)
+                await repository.save_bars_and_mark_ok(pool, symbol, bars)
                 backfill_status = "SYNCED"
             else:
                 await repository.mark_sync_degraded(pool, symbol, "nessun dato restituito dal provider")
@@ -178,8 +178,7 @@ async def _sync_batch(
     for sym in symbols:
         bars = fetched.get(sym, [])
         if bars:
-            await repository.upsert_daily_bars(pool, bars)
-            await repository.mark_sync_ok(pool, sym)
+            await repository.save_bars_and_mark_ok(pool, sym, bars)
             synced.append(sym)
         else:
             await repository.mark_sync_degraded(pool, sym, "simbolo assente nella risposta del provider")
@@ -187,7 +186,8 @@ async def _sync_batch(
 
 
 async def sync_watched_symbols(pool: AsyncConnectionPool) -> dict:
-    provider = providers.get_provider()
+    async with _sync_lock:
+        provider = providers.get_provider()
         symbols = await repository.list_distinct_watched_symbols(pool)
         if not symbols:
             return {"provider": provider.name, "synced": [], "degraded": []}
