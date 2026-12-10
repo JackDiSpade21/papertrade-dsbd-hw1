@@ -49,31 +49,33 @@ async def create_portfolio(
 
 async def get_portfolio(pool: AsyncConnectionPool, user_id: UUID) -> dict | None:
     async with pool.connection() as conn:
-        cur = await conn.execute(
-            """
-            SELECT user_id, status, initial_capital, cash_balance, created_at, closed_at
-            FROM portfolios
-            WHERE user_id = %s
-            """,
-            (user_id,),
-        )
-        pf = await cur.fetchone()
-        if pf is None:
-            return None
+        async with conn.transaction():
+            await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            cur = await conn.execute(
+                """
+                SELECT user_id, status, initial_capital, cash_balance, created_at, closed_at
+                FROM portfolios
+                WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            pf = await cur.fetchone()
+            if pf is None:
+                return None
 
-        pos_cur = await conn.execute(
-            """
-            SELECT symbol, shares
-            FROM holdings
-            WHERE user_id = %s AND shares > 0
-            ORDER BY symbol ASC
-            """,
-            (user_id,),
-        )
-        positions = [dict(r) for r in await pos_cur.fetchall()]
-        result = dict(pf)
-        result["positions"] = positions
-        return result
+            pos_cur = await conn.execute(
+                """
+                SELECT symbol, shares
+                FROM holdings
+                WHERE user_id = %s AND shares > 0
+                ORDER BY symbol ASC
+                """,
+                (user_id,),
+            )
+            positions = [dict(r) for r in await pos_cur.fetchall()]
+            result = dict(pf)
+            result["positions"] = positions
+            return result
 
 
 async def close_portfolio(pool: AsyncConnectionPool, user_id: UUID) -> bool:

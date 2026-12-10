@@ -4,6 +4,8 @@ from decimal import Decimal
 from uuid import UUID
 
 import grpc
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout
 
 from libs.common import to_decimal, to_money_str
 from libs.common.grpc_interceptors import CorrelationServerInterceptor
@@ -44,16 +46,20 @@ class LedgerServicer(ledger_pb2_grpc.LedgerServiceServicer):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "lato ordine non valido")
             return ledger_pb2.ExecuteTradeResponse()
 
-        outcome, was_duplicate = await service.execute_trade(
-            db.pool,
-            order_id=order_id,
-            user_id=user_id,
-            symbol=symbol,
-            side=side,
-            quantity=int(request.quantity),
-            unit_price=unit_price,
-            price_date=price_date,
-        )
+        try:
+            outcome, was_duplicate = await service.execute_trade(
+                db.pool,
+                order_id=order_id,
+                user_id=user_id,
+                symbol=symbol,
+                side=side,
+                quantity=int(request.quantity),
+                unit_price=unit_price,
+                price_date=price_date,
+            )
+        except (OperationalError, PoolTimeout) as exc:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, "database portfolio non raggiungibile")
+            return ledger_pb2.ExecuteTradeResponse()
 
         grpc_status = (
             ledger_pb2.EXECUTION_STATUS_FILLED
