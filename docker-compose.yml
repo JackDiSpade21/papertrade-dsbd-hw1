@@ -1,0 +1,204 @@
+services:
+  db-users:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${USERS_DB_USER:-users_svc}
+      POSTGRES_PASSWORD: ${USERS_DB_PASSWORD:-users_secret_dev}
+      POSTGRES_DB: ${USERS_DB_NAME:-users_db}
+    volumes:
+      - pgdata_users:/var/lib/postgresql/data
+      - ./services/users/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - users-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: on-failure
+
+  db-market:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${MARKET_DB_USER:-market_svc}
+      POSTGRES_PASSWORD: ${MARKET_DB_PASSWORD:-market_secret_dev}
+      POSTGRES_DB: ${MARKET_DB_NAME:-market_db}
+    volumes:
+      - pgdata_market:/var/lib/postgresql/data
+      - ./services/market-data/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - market-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: on-failure
+
+  db-portfolio:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${PORTFOLIO_DB_USER:-portfolio_svc}
+      POSTGRES_PASSWORD: ${PORTFOLIO_DB_PASSWORD:-portfolio_secret_dev}
+      POSTGRES_DB: ${PORTFOLIO_DB_NAME:-portfolio_db}
+    volumes:
+      - pgdata_portfolio:/var/lib/postgresql/data
+      - ./services/portfolio/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - portfolio-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: on-failure
+
+  db-orders:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${ORDERS_DB_USER:-orders_svc}
+      POSTGRES_PASSWORD: ${ORDERS_DB_PASSWORD:-orders_secret_dev}
+      POSTGRES_DB: ${ORDERS_DB_NAME:-orders_db}
+    volumes:
+      - pgdata_orders:/var/lib/postgresql/data
+      - ./services/orders/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - orders-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: on-failure
+
+  users:
+    build:
+      context: .
+      dockerfile: services/users/Dockerfile
+    ports:
+      - "${USERS_PORT:-9001}:9001"
+    environment:
+      SERVICE_NAME: users
+      USERS_DATABASE_URL: postgresql://${USERS_DB_USER:-users_svc}:${USERS_DB_PASSWORD:-users_secret_dev}@db-users:5432/${USERS_DB_NAME:-users_db}
+      PORTFOLIO_SERVICE_URL: http://portfolio:9003
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db-users:
+        condition: service_healthy
+    networks:
+      - app-net
+      - users-db-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9001/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: on-failure
+
+  market-data:
+    build:
+      context: .
+      dockerfile: services/market-data/Dockerfile
+    ports:
+      - "${MARKET_DATA_PORT:-9002}:9002"
+    environment:
+      SERVICE_NAME: market-data
+      MARKET_DATABASE_URL: postgresql://${MARKET_DB_USER:-market_svc}:${MARKET_DB_PASSWORD:-market_secret_dev}@db-market:5432/${MARKET_DB_NAME:-market_db}
+      USERS_SERVICE_URL: http://users:9001
+      MARKET_SOURCE: ${MARKET_SOURCE:-yfinance}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db-market:
+        condition: service_healthy
+    networks:
+      - app-net
+      - market-db-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9002/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: on-failure
+
+  portfolio:
+    build:
+      context: .
+      dockerfile: services/portfolio/Dockerfile
+    ports:
+      - "${PORTFOLIO_HTTP_PORT:-9003}:9003"
+    environment:
+      SERVICE_NAME: portfolio
+      PORTFOLIO_DATABASE_URL: postgresql://${PORTFOLIO_DB_USER:-portfolio_svc}:${PORTFOLIO_DB_PASSWORD:-portfolio_secret_dev}@db-portfolio:5432/${PORTFOLIO_DB_NAME:-portfolio_db}
+      USERS_SERVICE_URL: http://users:9001
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db-portfolio:
+        condition: service_healthy
+    networks:
+      - app-net
+      - portfolio-db-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9003/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: on-failure
+
+  orders:
+    build:
+      context: .
+      dockerfile: services/orders/Dockerfile
+    ports:
+      - "${ORDERS_PORT:-9004}:9004"
+    environment:
+      SERVICE_NAME: orders
+      ORDERS_DATABASE_URL: postgresql://${ORDERS_DB_USER:-orders_svc}:${ORDERS_DB_PASSWORD:-orders_secret_dev}@db-orders:5432/${ORDERS_DB_NAME:-orders_db}
+      MARKET_DATA_SERVICE_URL: http://market-data:9002
+      PORTFOLIO_GRPC_ADDR: portfolio:50055
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db-orders:
+        condition: service_healthy
+      market-data:
+        condition: service_healthy
+      portfolio:
+        condition: service_healthy
+    networks:
+      - app-net
+      - orders-db-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9004/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: on-failure
+
+networks:
+  app-net:
+    driver: bridge
+  users-db-net:
+    driver: bridge
+    internal: true
+  market-db-net:
+    driver: bridge
+    internal: true
+  portfolio-db-net:
+    driver: bridge
+    internal: true
+  orders-db-net:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata_users:
+  pgdata_market:
+  pgdata_portfolio:
+  pgdata_orders:
