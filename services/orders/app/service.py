@@ -59,7 +59,7 @@ def _format_order(row: dict) -> dict:
     }
 
 
-async def _execute_and_finalize(pool: AsyncConnectionPool, order_row: dict) -> dict:
+async def _execute_and_finalize(pool: AsyncConnectionPool, order_row: dict) -> tuple[dict, bool]:
     trade = await clients.execute_trade_in_portfolio(
         order_id=order_row["order_id"],
         user_id=order_row["user_id"],
@@ -85,7 +85,7 @@ async def _execute_and_finalize(pool: AsyncConnectionPool, order_row: dict) -> d
         status=finalized["status"],
         rejection_code=finalized["rejection_code"],
     )
-    return _format_order(finalized)
+    return _format_order(finalized), trade.was_duplicate
 
 
 async def _resolve_existing(pool: AsyncConnectionPool, existing: dict, req_hash: str) -> tuple[dict, bool]:
@@ -102,8 +102,7 @@ async def _resolve_existing(pool: AsyncConnectionPool, existing: dict, req_hash:
         "forward recovery su ordine INITIATED",
         order_id=str(existing["order_id"]),
     )
-    finalized = await _execute_and_finalize(pool, existing)
-    return finalized, False
+    return await _execute_and_finalize(pool, existing)
 
 
 async def submit_order(
@@ -167,8 +166,7 @@ async def submit_order(
             raise
         return await _resolve_existing(pool, winner, req_hash)
 
-    finalized = await _execute_and_finalize(pool, initiated)
-    return finalized, False
+    return await _execute_and_finalize(pool, initiated)
 
 
 async def fetch_order(pool: AsyncConnectionPool, order_id: UUID) -> dict:
