@@ -10,4 +10,4 @@ COPY libs ./libs
 COPY services/users/app ./app
 
 EXPOSE 9001
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9001", "--workers", "1"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "9001", "--workers", "1", "--no-access-log"]

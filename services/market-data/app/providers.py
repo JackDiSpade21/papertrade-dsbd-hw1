@@ -170,14 +170,88 @@ class YFinanceProvider:
                 result[sym] = ordered[-days:]
         return result
 
+    async def _fetch_chart_http(self, symbols: list[str], days: int) -> dict[str, list[DailyBar]]:
+        cutoff = latest_closed_nyse_date()
+        period_range = "5d" if days <= 5 else ("3mo" if days <= 60 else "1y")
+        headers = {"User-Agent": "Mozilla/5.0"}
+        result: dict[str, list[DailyBar]] = {}
+
+        async with httpx.AsyncClient(timeout=PROVIDER_TIMEOUT_SECONDS, headers=headers) as client:
+            for sym in symbols:
+                url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
+                try:
+                    resp = await client.get(url, params={"range": period_range, "interval": "1d"})
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    chart_res = (payload.get("chart") or {}).get("result") or []
+                    if not chart_res:
+                        continue
+                    node = chart_res[0]
+                    timestamps = node.get("timestamp") or []
+                    quote = ((node.get("indicators") or {}).get("quote") or [{}])[0]
+                    opens = quote.get("open") or []
+                    highs = quote.get("high") or []
+                    lows = quote.get("low") or []
+                    closes = quote.get("close") or []
+                    volumes = quote.get("volume") or []
+                except Exception as exc:
+                    log_json(
+                        logger,
+                        logging.WARNING,
+                        "fallback yahoo chart fallito",
+                        symbol=sym,
+                        error=str(exc),
+                    )
+                    continue
+
+                bars_by_date: dict[date, DailyBar] = {}
+                for idx, ts in enumerate(timestamps):
+                    close_raw = closes[idx] if idx < len(closes) else None
+                    if close_raw is None or float(close_raw) <= 0:
+                        continue
+                    bar_date = datetime.fromtimestamp(int(ts), tz=NY_TZ).date()
+                    if bar_date > cutoff:
+                        continue
+                    open_raw = opens[idx] if idx < len(opens) and opens[idx] is not None else close_raw
+                    high_raw = highs[idx] if idx < len(highs) and highs[idx] is not None else close_raw
+                    low_raw = lows[idx] if idx < len(lows) and lows[idx] is not None else close_raw
+                    vol_raw = volumes[idx] if idx < len(volumes) and volumes[idx] is not None else 0
+                    bar = DailyBar(
+                        symbol=sym,
+                        trading_date=bar_date,
+                        open_price=_float_to_money(open_raw),
+                        high_price=_float_to_money(high_raw),
+                        low_price=_float_to_money(low_raw),
+                        close_price=_float_to_money(close_raw),
+                        volume=max(0, int(vol_raw)),
+                    )
+                    if _validate_bar(bar):
+                        bars_by_date[bar_date] = bar
+                if bars_by_date:
+                    ordered = [bars_by_date[d] for d in sorted(bars_by_date)]
+                    result[sym] = ordered[-days:]
+        return result
+
     async def fetch_bars(self, symbols: list[str], days: int) -> dict[str, list[DailyBar]]:
         try:
-            return await asyncio.wait_for(
+            data = await asyncio.wait_for(
                 asyncio.to_thread(self._download_sync, symbols, days),
                 timeout=PROVIDER_TIMEOUT_SECONDS,
             )
+            if data:
+                return data
         except Exception as exc:
-            raise ProviderError(f"errore yfinance: {exc}") from exc
+            log_json(
+                logger,
+                logging.WARNING,
+                "yfinance.download fallito, uso fallback yahoo chart http",
+                error=str(exc),
+            )
+
+        fallback_data = await self._fetch_chart_http(symbols, days)
+        if not fallback_data:
+            raise ProviderError("nessun dato ottenuto da Yahoo Finance")
+        return fallback_data
 
 
 def get_provider():
