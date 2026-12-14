@@ -143,7 +143,7 @@ curl -s "http://localhost:9003/api/v1/portfolios/${UID_DEMO}"
 
 ## Script di verifica automatica
 
-Con lo stack avviato in modalità **MARKET_SOURCE=simulator**, lo script **scripts/verify_api.py** (basato sulla sola libreria standard Python, senza dipendenze esterne) automatizza il test delle API su titoli NYSE (**IBM**, **KO**, **JPM**, **DIS**) e verifica i tre invarianti sotto richieste concorrenti e ripetute:
+Con lo stack avviato in modalità **MARKET_SOURCE=simulator**, lo script **scripts/verify_api.py** automatizza il test delle API su titoli NYSE (**IBM**, **KO**, **JPM**, **DIS**) e verifica i tre invarianti sotto richieste concorrenti e ripetute:
 
 ```bash
 python scripts/verify_api.py
