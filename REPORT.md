@@ -7,7 +7,7 @@ Autori: Alessandro Arcidiacono (**1000046572**), Emanuele Costanzo (**1000100086
 
 La piattaforma adotta la decomposizione in quattro microservizi stateless orchestrati tramite Docker Compose: **users** (porta REST **9001**), **market-data** (porta REST **9002**), **portfolio** (porta REST **9003** e porta gRPC interna **50055**) e **orders** (porta REST **9004**). Ogni servizio è sviluppato in Python 3.12 con FastAPI asincrono e driver **psycopg** 3 con **AsyncConnectionPool** e query SQL esplicite senza ORM. Ogni microservizio utilizza una propria istanza PostgreSQL 17 (**db-users**, **db-market**, **db-portfolio**, **db-orders**) con volume nominato dedicato e rete Docker bridge marcata **internal: true**, mentre i quattro servizi applicativi si parlano sulla rete **app-net**. La porta gRPC **50055** non è pubblicata sull'host, così solo **orders** può invocarla. Un modulo condiviso (**libs/common**) centralizza i log JSON su **stdout** e la propagazione di **X-Correlation-Id**.
 
-[Foto del grafico da inserire]
+![Architettura del sistema](dominio.png)
 
 La tabella seguente riassume le decisioni progettuali principali rispetto alle alternative scartate.
 
@@ -36,7 +36,7 @@ Limitare i tentativi a un solo retry ed escludere gli errori deterministici (**4
 - **Ordini (POST /api/v1/orders -> ExecuteTrade):** il client genera una **Idempotency-Key** (UUIDv4) per distinguere un retry di rete da un secondo ordine volontario uguale. **orders** impone **UNIQUE(idempotency_key)** e salva lo SHA-256 del body (**payload_hash**). Su un replay con stesso payload e ordine già concluso (**FILLED** o **REJECTED**) restituisce subito l'esito memorizzato (**200 OK** con header **X-Idempotent-Replay: true**, oppure **422** per **NO_PRICE_AVAILABLE**) senza richiamare **portfolio**; con payload diverso risponde **409 Conflict**. Prima di invocare gRPC, **orders** persiste l'ordine in stato **INITIATED** fissando **order_id**, **unit_price** e **price_date** e chiude la connessione al database. Se la RPC va in timeout o **portfolio** cade, il retry del client con la stessa **Idempotency-Key** riavvia il **Forward Recovery** inviando lo stesso **order_id**; in **portfolio**, la tabella **trade_executions** (**order_id** chiave primaria) è letta e scritta nella stessa transazione ACID di **portfolios** e **holdings**, quindi un **order_id** già applicato restituisce subito il risultato salvato (**was_duplicate = true**) senza riapplicare l'ordine.
 - **Altre chiamate idempotenti:** **POST /internal/portfolios/{user_id}/close** inserisce in **closed_accounts** con **ON CONFLICT DO NOTHING** e porta il portafoglio a **CLOSED** restituendo sempre **200**; **DELETE /api/v1/watchlists/{user_id}/{symbol}** restituisce **204** anche se ripetuta; il salvataggio delle barre giornaliere usa **ON CONFLICT (symbol, trading_date) DO UPDATE**.
 
-[Foto del diagramma da inserire]
+![Diagramma di sequenza ordini](diagrammainterazione.png)
 
 ## 3. Richieste concorrenti
 
